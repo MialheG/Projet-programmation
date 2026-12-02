@@ -69,7 +69,7 @@ class Vol:
     - balise_entree : nom de la balise par laquelle l'avion entre dans le secteur
     - t_entree : heure d'entrée dans le secteur (en pas de temps de la simulation)
     - niveau_vol : niveau de vol à l'entrée (ex. 350 pour FL350)
-    - cap : cap voulu en degrés (1 à 360)  ###### à changer en balise de sortie
+    - cap : cap voulu en degrés (1 à 360)  ###### à changer en balise de sortie et ajouter un taux de virage standard
     - vitesse : vitesse en nœuds
     - taux_montee : taux de montée en ft/min
     - taux_descente : taux de descente en ft/min
