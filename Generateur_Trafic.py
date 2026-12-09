@@ -3,11 +3,12 @@
 Produit un fichier texte décrivant des avions qui vont entrer dans le secteur.
 Une ligne = un avion, champs séparés par des points-virgules :
 
-    indicatif;balise_entree;t_entree;niveau_vol;cap_deg;vitesse_kt;taux_montee_ft_min;taux_descente_ft_min
+    indicatif;balise_entree;balise_sortie;t_entree;niveau_vol;vitesse_kt;taux_montee_ft_min;taux_descente_ft_min;taux_virage_deg_min
 
-Exemple (AF1234 entre par BAL2 au pas de temps 412, au FL350, cap 087) :
+Exemple (AF1234 entre par BAL2 au pas de temps 412, au FL350, et doit
+sortir par BAL4 ; virage standard à 180°/min) :
 
-    AF1234;BAL2;412;350;087;450;2500;1250
+    AF1234;BAL2;BAL4;412;350;450;2500;1250;180
 
 Les vols sont triés par heure d'entrée croissante.
 
@@ -37,6 +38,7 @@ from dataclasses import dataclass
 VITESSE_KT = 450               # vitesse (kt) : valeur provisoire, à ajuster
 TAUX_MONTEE_FT_MIN = 2500      # taux de montée (ft/min)
 TAUX_DESCENTE_FT_MIN = 1250    # taux de descente (ft/min)
+TAUX_VIRAGE_DEG_MIN = 180      # taux de virage standard ("rate one") : 3°/s = 180°/min
 
 # Niveaux de vol possibles à l'entrée (en centaines de pieds : 350 = FL350),
 # tirés de 10 en 10 entre le minimum et le maximum (inclus).
@@ -57,8 +59,11 @@ COMPAGNIES_IATA = [
     "AZ", "U2", "FR", "VY", "TO", "EW",
 ]
 
-ENTETE = ("# indicatif;balise_entree;t_entree;niveau_vol;cap_deg;vitesse_kt;"
-          "taux_montee_ft_min;taux_descente_ft_min")
+ENTETE = ("# indicatif;balise_entree;balise_sortie;t_entree;niveau_vol;"
+          "vitesse_kt;taux_montee_ft_min;taux_descente_ft_min;"
+          "taux_virage_deg_min")
+
+NB_CHAMPS = 9
 
 
 @dataclass
@@ -67,37 +72,42 @@ class Vol:
 
     - indicatif : code IATA de la compagnie + numéro de vol (ex. "AF1234")
     - balise_entree : nom de la balise par laquelle l'avion entre dans le secteur
+    - balise_sortie : nom de la balise par laquelle l'avion doit sortir du secteur
     - t_entree : heure d'entrée dans le secteur (en pas de temps de la simulation)
     - niveau_vol : niveau de vol à l'entrée (ex. 350 pour FL350)
-    - cap : cap voulu en degrés (1 à 360)  ###### à changer en balise de sortie et ajouter un taux de virage standard
     - vitesse : vitesse en nœuds
     - taux_montee : taux de montée en ft/min
     - taux_descente : taux de descente en ft/min
+    - taux_virage : taux de virage en degrés/min (standard : 180°/min = 3°/s)
     """
     indicatif: str
     balise_entree: str
+    balise_sortie: str
     t_entree: int
     niveau_vol: int
-    cap: int
     vitesse: int = VITESSE_KT
     taux_montee: int = TAUX_MONTEE_FT_MIN
     taux_descente: int = TAUX_DESCENTE_FT_MIN
+    taux_virage: int = TAUX_VIRAGE_DEG_MIN
 
     def en_ligne(self):
         """Ligne de texte correspondant au vol (sans retour à la ligne)."""
-        return (f"{self.indicatif};{self.balise_entree};{self.t_entree};"
-                f"{self.niveau_vol};{self.cap:03d};{self.vitesse};"
-                f"{self.taux_montee};{self.taux_descente}")
+        return (f"{self.indicatif};{self.balise_entree};{self.balise_sortie};"
+                f"{self.t_entree};{self.niveau_vol};{self.vitesse};"
+                f"{self.taux_montee};{self.taux_descente};{self.taux_virage}")
 
     @classmethod
     def depuis_ligne(cls, ligne):
         """Relit un vol à partir d'une ligne produite par `en_ligne`."""
         champs = ligne.strip().split(";")
-        if len(champs) != 8:
-            raise ValueError(f"Ligne invalide (8 champs attendus) : {ligne!r}")
-        indicatif, balise, t_entree, niveau, cap, vitesse, montee, descente = champs
-        return cls(indicatif, balise, int(t_entree), int(niveau), int(cap),
-                   int(vitesse), int(montee), int(descente))
+        if len(champs) != NB_CHAMPS:
+            raise ValueError(
+                f"Ligne invalide ({NB_CHAMPS} champs attendus) : {ligne!r}")
+        (indicatif, balise_entree, balise_sortie, t_entree, niveau, vitesse,
+         montee, descente, virage) = champs
+        return cls(indicatif, balise_entree, balise_sortie, int(t_entree),
+                   int(niveau), int(vitesse), int(montee), int(descente),
+                   int(virage))
 
 
 def generer_trafic(nb_vols, balises=None, graine=None, duree=DUREE_DEFAUT):
@@ -105,7 +115,9 @@ def generer_trafic(nb_vols, balises=None, graine=None, duree=DUREE_DEFAUT):
 
     Args:
         nb_vols: (int) nombre d'avions à créer.
-        balises: (list[str]) balises d'entrée possibles (`BALISES` par défaut).
+        balises: (list[str]) balises d'entrée/sortie possibles (`BALISES` par
+            défaut). Il en faut au moins deux : la balise de sortie d'un vol
+            est toujours différente de sa balise d'entrée.
         graine: (int) graine du générateur aléatoire, pour obtenir
             le même trafic à chaque lancement (None = trafic différent à
             chaque fois).
@@ -118,8 +130,8 @@ def generer_trafic(nb_vols, balises=None, graine=None, duree=DUREE_DEFAUT):
     """
     if balises is None:
         balises = BALISES
-    if not balises:
-        raise ValueError("Il faut au moins une balise d'entrée.")
+    if len(balises) < 2:
+        raise ValueError("Il faut au moins deux balises (entrée et sortie).")
     if nb_vols > len(COMPAGNIES_IATA) * 9999:
         raise ValueError("Trop de vols demandés pour avoir des indicatifs uniques.")
 
@@ -135,12 +147,14 @@ def generer_trafic(nb_vols, balises=None, graine=None, duree=DUREE_DEFAUT):
         if indicatif in indicatifs_utilises:
             continue
         indicatifs_utilises.add(indicatif)
+        balise_entree = alea.choice(balises)
+        balise_sortie = alea.choice([b for b in balises if b != balise_entree])
         vols.append(Vol(
             indicatif=indicatif,
-            balise_entree=alea.choice(balises),
+            balise_entree=balise_entree,
+            balise_sortie=balise_sortie,
             t_entree=alea.randint(0, duree),
             niveau_vol=alea.choice(niveaux),
-            cap=alea.randint(1, 360),
         ))
     vols.sort(key=lambda vol: vol.t_entree)
     return vols
@@ -179,8 +193,8 @@ def main():
                          help="les heures d'entrée sont tirées entre 0 et cette "
                               "durée, en pas de temps (défaut : %d)" % DUREE_DEFAUT)
     parseur.add_argument("--balises", nargs="+", default=None,
-                         help="noms des balises d'entrée (défaut : %s)"
-                              % " ".join(BALISES))
+                         help="noms des balises d'entrée/sortie, au moins deux "
+                              "(défaut : %s)" % " ".join(BALISES))
     args = parseur.parse_args()
 
     vols = generer_trafic(args.nb_vols, args.balises, args.graine, args.duree)
